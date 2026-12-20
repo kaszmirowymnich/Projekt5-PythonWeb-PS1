@@ -37,7 +37,15 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-]
+    ##biblioteki
+    'rest_framework',
+    'drf_spectacular',
+    ##aplikacje (baza)
+    'users',
+    'recipes',
+    'planner']
+
+AUTH_USER_MODEL = 'users.User'
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',

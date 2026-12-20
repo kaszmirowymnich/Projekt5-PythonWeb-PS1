@@ -1,0 +1,13 @@
+[
+  {"model": "users.role", "pk": 1, "fields": {"role_name": "user"}},
+  {"model": "users.role", "pk": 2, "fields": {"role_name": "admin"}},
+  {"model": "recipes.status", "pk": 1, "fields": {"status_name": "draft"}},
+  {"model": "recipes.status", "pk": 2, "fields": {"status_name": "pending"}},
+  {"model": "recipes.status", "pk": 3, "fields": {"status_name": "published"}},
+  {"model": "recipes.status", "pk": 4, "fields": {"status_name": "rejected"}},
+  {"model": "recipes.mealtype", "pk": 1, "fields": {"meal_type_name": "śniadanie"}},
+  {"model": "recipes.mealtype", "pk": 2, "fields": {"meal_type_name": "obiad"}},
+  {"model": "recipes.mealtype", "pk": 3, "fields": {"meal_type_name": "kolacja"}},
+  {"model": "recipes.mealtype", "pk": 4, "fields": {"meal_type_name": "deser"}},
+  {"model": "recipes.mealtype", "pk": 5, "fields": {"meal_type_name": "przekąska"}}
+]
