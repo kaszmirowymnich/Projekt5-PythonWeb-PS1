@@ -80,6 +80,8 @@ class RecipeDetailView(generics.RetrieveUpdateDestroyAPIView):
             "meal_types", "recipe_ingredients__ingredient", "steps"
         )
         if self.request.user.is_authenticated:
+            if self.request.user.role.role_name == "admin":
+                return queryset
             return queryset.filter(
                 Q(status__status_name="published") | Q(owner=self.request.user)
             )
@@ -92,32 +94,44 @@ class RecipeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        if instance.owner_id != request.user.id:
+        if not self._can_manage(instance, request.user):
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied("Tylko autor może edytować ten przepis.")
+            raise PermissionDenied(
+                "Tylko autor lub administrator może edytować ten przepis."
+            )
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        if instance.owner_id != request.user.id:
+        if not self._can_manage(instance, request.user):
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied("Tylko autor może usunąć ten przepis.")
+            raise PermissionDenied(
+                "Tylko autor lub administrator może usunąć ten przepis."
+            )
         return super().destroy(request, *args, **kwargs)
 
+    @staticmethod
+    def _can_manage(recipe, user):
+        return recipe.owner_id == user.id or user.role.role_name == "admin"
+
     def perform_update(self, serializer):
-        if serializer.instance.owner_id != self.request.user.id:
+        if not self._can_manage(serializer.instance, self.request.user):
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied("Tylko autor może edytować ten przepis.")
+            raise PermissionDenied(
+                "Tylko autor lub administrator może edytować ten przepis."
+            )
         serializer.save()
 
     def perform_destroy(self, instance):
-        if instance.owner_id != self.request.user.id:
+        if not self._can_manage(instance, self.request.user):
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied("Tylko autor może usunąć ten przepis.")
+            raise PermissionDenied(
+                "Tylko autor lub administrator może usunąć ten przepis."
+            )
         instance.delete()
 
 
@@ -140,7 +154,7 @@ class PublishRecipeView(APIView):
         input_serializer = self.InputSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         if input_serializer.validated_data["is_published"]:
-            validate_status_change(request.user, "published")
+            validate_status_change(request.user, "published", recipe.owner_id)
         status_name = (
             "published" if input_serializer.validated_data["is_published"] else "draft"
         )

@@ -1,12 +1,14 @@
 from rest_framework import serializers
 
+
 def validate_unit_matches_ingredient(attrs, instance=None):
     """RecipeIngredient, Pantry, ShoppingList: unit == Ingredient.unit."""
     ingredient = attrs.get("ingredient", getattr(instance, "ingredient", None))
     unit = attrs.get("unit", getattr(instance, "unit", None))
     if ingredient is not None and unit is not None and unit != ingredient.unit:
         raise serializers.ValidationError(
-            {"unit": f"Jednostka musi być taka jak składnika: {ingredient.unit}."})
+            {"unit": f"Jednostka musi być taka jak składnika: {ingredient.unit}."}
+        )
 
 
 def validate_kcal_consistency(attrs, instance=None):
@@ -15,10 +17,14 @@ def validate_kcal_consistency(attrs, instance=None):
     source = attrs.get("kcal_source", getattr(instance, "kcal_source", "none"))
     if kcal is None and source != "none":
         raise serializers.ValidationError(
-            {"kcal_source": "Bez wartości kcal źródło musi mieć wartość 'none'."})
+            {"kcal_source": "Bez wartości kcal źródło musi mieć wartość 'none'."}
+        )
     if kcal is not None and source == "none":
         raise serializers.ValidationError(
-            {"kcal_source": "Przy podanych kcal wskaż źródło: manual, api lub ai_estimate."})
+            {
+                "kcal_source": "Przy podanych kcal wskaż źródło: manual, api lub ai_estimate."
+            }
+        )
 
 
 def validate_unique_in_list(items, key, field_name):
@@ -26,7 +32,9 @@ def validate_unique_in_list(items, key, field_name):
     UniqueTogetherValidator ich nie sprawdza, bo przepis jeszcze nie istnieje."""
     values = [item[key] for item in items]
     if len(values) != len(set(values)):
-        raise serializers.ValidationError({field_name: f"Powtórzone wartości pola '{key}'."})
+        raise serializers.ValidationError(
+            {field_name: f"Powtórzone wartości pola '{key}'."}
+        )
 
 
 def validate_steps_sequence(steps):
@@ -36,11 +44,18 @@ def validate_steps_sequence(steps):
         raise serializers.ValidationError({"steps": "Numery kroków muszą być kolejno"})
 
 
-def validate_status_change(user, new_status_name):
-    """Zwykły użytkownik: tylko draft/pending. published/rejected tylko admin."""
-    if new_status_name in ("published", "rejected") and user.role.role_name != "admin":
+def validate_status_change(user, new_status_name, recipe_owner_id=None):
+    """Owners may publish their own recipes; only admins may reject or publish others."""
+    is_admin = user.role.role_name == "admin"
+    is_owner = recipe_owner_id is not None and recipe_owner_id == user.id
+    if new_status_name == "published" and not (is_admin or is_owner):
         raise serializers.ValidationError(
-            {"status": "Tylko administrator może opublikować lub odrzucić przepis."})
+            {"status": "Tylko autor lub administrator może opublikować przepis."}
+        )
+    if new_status_name == "rejected" and not is_admin:
+        raise serializers.ValidationError(
+            {"status": "Tylko administrator może odrzucić przepis."}
+        )
 
 
 def validate_owns_daily_plan(user, daily_plan):

@@ -66,6 +66,27 @@ class RecipeEndpointTests(APITestCase):
         )
         self.assertEqual(self.client.delete(recipe_url).status_code, 403)
 
+    def test_admin_can_retrieve_update_and_delete_another_users_draft(self):
+        self.client.force_authenticate(self.other_user)
+        draft_payload = {**self.recipe_payload, "is_published": False}
+        created = self.client.post("/api/recipes", draft_payload, format="json")
+        self.assertEqual(created.status_code, 201, created.data)
+        recipe_url = f"/api/recipes/{created.data['id']}"
+
+        self.client.force_authenticate(self.owner)
+        retrieved = self.client.get(recipe_url)
+        self.assertEqual(retrieved.status_code, 200)
+        self.assertFalse(retrieved.data["is_published"])
+
+        updated = self.client.patch(
+            recipe_url, {"description": "Zmienione przez administratora"}, format="json"
+        )
+        self.assertEqual(updated.status_code, 200, updated.data)
+        self.assertEqual(updated.data["description"], "Zmienione przez administratora")
+
+        deleted = self.client.delete(recipe_url)
+        self.assertEqual(deleted.status_code, 204)
+
     def test_rating_favorites_and_top_recipe(self):
         created = self.client.post("/api/recipes", self.recipe_payload, format="json")
         recipe_id = created.data["id"]
@@ -110,23 +131,39 @@ class RecipeEndpointTests(APITestCase):
         self.assertEqual(summary.data, {"average": 0, "count": 0})
         self.assertEqual(write.status_code, 401)
 
-    def test_publish_requires_recipe_owner(self):
+    def test_regular_author_can_create_published_recipe(self):
+        self.client.force_authenticate(self.other_user)
+
+        created = self.client.post("/api/recipes", self.recipe_payload, format="json")
+
+        self.assertEqual(created.status_code, 201, created.data)
+        self.assertTrue(created.data["is_published"])
+
+    def test_regular_author_can_publish_own_recipe_but_not_anothers(self):
+        outsider = User.objects.create_user(
+            email="outsider@example.com",
+            password="LongPass123!",
+            display_name="outsider",
+        )
         self.recipe_payload["is_published"] = False
         self.client.force_authenticate(self.other_user)
         created = self.client.post("/api/recipes", self.recipe_payload, format="json")
         recipe_id = created.data["id"]
 
+        self.client.force_authenticate(outsider)
+        outsider_denied = self.client.patch(
+            f"/api/recipes/{recipe_id}/publish",
+            {"is_published": True},
+            format="json",
+        )
+        self.assertEqual(outsider_denied.status_code, 403)
+
+        self.client.force_authenticate(self.other_user)
         denied = self.client.patch(
             f"/api/recipes/{recipe_id}/publish", {"is_published": True}, format="json"
         )
-        self.assertEqual(denied.status_code, 400)
-
-        self.client.force_authenticate(self.owner)
-        published = self.client.patch(
-            f"/api/recipes/{recipe_id}/publish", {"is_published": True}, format="json"
-        )
-        self.assertEqual(published.status_code, 200)
-        self.assertTrue(published.data["is_published"])
+        self.assertEqual(denied.status_code, 200, denied.data)
+        self.assertTrue(denied.data["is_published"])
 
     def test_admin_can_publish_another_users_recipe(self):
         self.client.force_authenticate(self.other_user)

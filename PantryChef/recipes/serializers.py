@@ -141,7 +141,9 @@ class RecipeSerializer(serializers.ModelSerializer):
             validate_unique_in_list(steps, "step_number", "instructions")
             validate_steps_sequence(steps)
         if attrs.get("is_published"):
-            validate_status_change(self.context["request"].user, "published")
+            request_user = self.context["request"].user
+            owner_id = self.instance.owner_id if self.instance else request_user.id
+            validate_status_change(request_user, "published", owner_id)
         return attrs
 
     @extend_schema_field(serializers.DictField(child=serializers.JSONField()))
