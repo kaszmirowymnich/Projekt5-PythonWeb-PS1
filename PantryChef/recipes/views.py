@@ -32,12 +32,12 @@ class RecipeListCreateView(generics.ListCreateAPIView):
         queryset = Recipe.objects.select_related("owner", "status").prefetch_related(
             "meal_types", "recipe_ingredients__ingredient", "steps"
         )
-        if self.request.user.is_authenticated:
+        if not self.request.user.is_authenticated:
+            queryset = queryset.filter(status__status_name="published")
+        elif self.request.user.role.role_name != "admin":
             queryset = queryset.filter(
                 Q(status__status_name="published") | Q(owner=self.request.user)
             )
-        else:
-            queryset = queryset.filter(status__status_name="published")
 
         search = self.request.query_params.get("search")
         category = self.request.query_params.get("category")
@@ -98,13 +98,13 @@ class RecipeDetailView(generics.RetrieveUpdateDestroyAPIView):
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
-                "Tylko autor lub administrator może edytować ten przepis."
+                "Tylko autor może edytować ten przepis."
             )
         return super().update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        if not self._can_manage(instance, request.user):
+        if not self._can_delete(instance, request.user):
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
@@ -114,19 +114,26 @@ class RecipeDetailView(generics.RetrieveUpdateDestroyAPIView):
 
     @staticmethod
     def _can_manage(recipe, user):
-        return recipe.owner_id == user.id or user.role.role_name == "admin"
+        return recipe.owner_id == user.id
+
+    @staticmethod
+    def _can_delete(recipe, user):
+        return (
+            recipe.owner_id == user.id
+            or user.role.role_name == "admin"
+        )
 
     def perform_update(self, serializer):
         if not self._can_manage(serializer.instance, self.request.user):
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
-                "Tylko autor lub administrator może edytować ten przepis."
+                "Tylko autor może edytować ten przepis."
             )
         serializer.save()
 
     def perform_destroy(self, instance):
-        if not self._can_manage(instance, self.request.user):
+        if not self._can_delete(instance, self.request.user):
             from rest_framework.exceptions import PermissionDenied
 
             raise PermissionDenied(
@@ -139,25 +146,39 @@ class PublishRecipeView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
     class InputSerializer(serializers.Serializer):
-        is_published = serializers.BooleanField()
+        is_published = serializers.BooleanField(required=False)
+        status = serializers.ChoiceField(
+            choices=("published", "rejected", "draft"), required=False
+        )
+
+        def validate(self, attrs):
+            if "is_published" in attrs and "status" in attrs:
+                raise serializers.ValidationError(
+                    "Podaj tylko jedno z pól: is_published lub status."
+                )
+            if not attrs:
+                raise serializers.ValidationError(
+                    "Podaj is_published lub status."
+                )
+            return attrs
 
     @extend_schema(request=InputSerializer, responses=RecipeSerializer)
     def patch(self, request, pk):
-        recipe = get_object_or_404(Recipe, pk=pk)
-        is_admin = request.user.role.role_name == "admin"
-        if recipe.owner_id != request.user.id and not is_admin:
+        if request.user.role.role_name != "admin":
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied(
-                "Status przepisu może zmienić autor lub administrator."
-            )
+            raise PermissionDenied("Tylko administrator może zmienić status przepisu.")
+        recipe = get_object_or_404(Recipe, pk=pk)
         input_serializer = self.InputSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
-        if input_serializer.validated_data["is_published"]:
-            validate_status_change(request.user, "published", recipe.owner_id)
-        status_name = (
-            "published" if input_serializer.validated_data["is_published"] else "draft"
-        )
+        status_name = input_serializer.validated_data.get("status")
+        if status_name is None:
+            status_name = (
+                "published"
+                if input_serializer.validated_data["is_published"]
+                else "draft"
+            )
+        validate_status_change(request.user, status_name, recipe.owner_id)
         recipe.status, _ = Status.objects.get_or_create(status_name=status_name)
         recipe.save(update_fields=["status"])
         return Response(RecipeSerializer(recipe).data)

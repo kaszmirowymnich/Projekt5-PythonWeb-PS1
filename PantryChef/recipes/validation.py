@@ -45,16 +45,11 @@ def validate_steps_sequence(steps):
 
 
 def validate_status_change(user, new_status_name, recipe_owner_id=None):
-    """Owners may publish their own recipes; only admins may reject or publish others."""
+    """Only admins may publish or reject recipes."""
     is_admin = user.role.role_name == "admin"
-    is_owner = recipe_owner_id is not None and recipe_owner_id == user.id
-    if new_status_name == "published" and not (is_admin or is_owner):
+    if new_status_name in {"published", "rejected"} and not is_admin:
         raise serializers.ValidationError(
-            {"status": "Tylko autor lub administrator może opublikować przepis."}
-        )
-    if new_status_name == "rejected" and not is_admin:
-        raise serializers.ValidationError(
-            {"status": "Tylko administrator może odrzucić przepis."}
+            {"status": "Tylko administrator może opublikować lub odrzucić przepis."}
         )
 
 
