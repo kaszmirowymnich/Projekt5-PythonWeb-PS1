@@ -1,0 +1,203 @@
+# AUTH
+
+POST   /api/users/register
+       body: { username: str, email: str, password: str }
+       → 201 Created
+       | 400 Bad Request
+
+POST   /api/token
+       body: { email: str, password: str }
+       → 200 OK + { access: str, refresh: str }
+       | 401 Unauthorized
+
+POST   /api/token/refresh
+       body: { refresh: str }
+       → 200 OK + { access: str }
+       | 401 Unauthorized
+
+GET    /api/users/me
+       → 200 OK + { username: str, email: str }
+       | 401 Unauthorized
+
+
+# PRZEPISY
+# Kategorie: sniadanie | obiad | deser | kolacja
+
+POST   /api/recipes
+       body: {
+         name: str,
+         description: str,
+         ingredients: dict[str, Ingredient],
+         instructions: list[str],
+         category: str
+         is_published: bool = false
+       }
+       → 201 Created + Recipe
+       | 400 Bad Request
+       | 401 Unauthorized
+
+GET    /api/recipes
+       query: search?, category?, ingredient?, sort=popular|rating|newest
+       → 200 OK + list[Recipe]
+
+GET    /api/recipes/{id}
+       → 200 OK + Recipe
+       | 404 Not Found
+
+PUT    /api/recipes/{id}
+       body: {
+         name: str,
+         description: str,
+         ingredients: dict[str, Ingredient],
+         instructions: list[str],
+         category: str,
+         is_published: bool
+       }
+       → 200 OK + Recipe
+       | 400 Bad Request
+       | 401 Unauthorized
+       | 403 Forbidden
+       | 404 Not Found
+
+DELETE /api/recipes/{id}
+       → 204 No Content
+       | 401 Unauthorized
+       | 403 Forbidden                   
+       | 404 Not Found
+
+PATCH  /api/recipes/{id}/publish
+       body: { is_published: bool }
+       → 200 OK + Recipe
+       | 401 Unauthorized
+       | 403 Forbidden
+       | 404 Not Found
+
+
+# OCENY
+
+PUT    /api/recipes/{id}/rating
+       body: { rating: int }               # 1–5
+       → 204 No Content
+       | 400 Bad Request
+       | 401 Unauthorized
+
+GET    /api/recipes/{id}/rating
+       → 200 OK + { average: float, count: int }
+       | 404 Not Found
+
+GET    /api/recipes/{id}/user_rating
+       → 200 OK + { rating: int }
+       | 404 Not Found                     
+       | 401 Unauthorized
+
+
+# ULUBIONE
+
+POST   /api/recipes/{id}/favorite
+       → 204 No Content
+       | 401 Unauthorized
+       | 404 Not Found
+
+DELETE /api/recipes/{id}/favorite
+       → 204 No Content
+       | 401 Unauthorized
+       | 404 Not Found
+
+GET    /api/users/me/favorites
+       → 200 OK + list[Recipe]
+       | 401 Unauthorized
+
+
+# SPIŻARNIA / LODÓWKA (pantry)
+
+PUT    /api/pantry
+       body: { ingredients: list[Ingredient] }
+       → 204 No Content
+       | 401 Unauthorized
+
+GET    /api/pantry
+       → 200 OK + { ingredients: list[Ingredient] }
+       | 401 Unauthorized
+
+GET    /api/recipes/by-pantry
+       query: max_missing=0|1|2...         
+       → 200 OK + list[Recipe]
+       | 401 Unauthorized
+
+
+# MEAL PLANNER
+
+GET    /api/meal-planner
+       query: week=YYYY-WW                 
+       → 200 OK + MealPlan
+       | 401 Unauthorized
+
+PUT    /api/meal-planner
+       body: {
+         week: str,                       
+         daily_kcal_limit: int | null,
+         days: {
+           "poniedzialek": { sniadanie: recipe_id?, obiad: ?, kolacja: ?, deser: ? },
+           "wtorek":       { ... },
+           "sroda":        { ... },
+           "czwartek":     { ... },
+           "piatek":       { ... },
+           "sobota":       { ... },
+           "niedziela":    { ... }
+         }
+       }
+       → 200 OK + MealPlan
+       | 400 Bad Request
+       | 401 Unauthorized
+
+PATCH  /api/meal-planner/{day}/{meal_type}
+       body: { recipe_id: int | null }
+       → 200 OK
+       | 400 Bad Request
+       | 401 Unauthorized
+       | 404 Not Found
+
+
+# LISTA ZAKUPÓW
+
+GET    /api/shopping-list
+       query: week=YYYY-WW
+       → 200 OK + {
+           items: list[{ name, quantity, unit, already_have: bool }],
+           missing_only: list[{ name, quantity, unit }]
+         }
+       | 401 Unauthorized
+
+
+# RANKINGI
+
+GET    /api/recipes/top
+       query: by=rating|popularity, limit?, category?
+       → 200 OK + list[Recipe]
+
+
+# DASHBOARD
+
+GET    /api/dashboard
+       → 200 OK + {
+           my_recipes_count: int,
+           my_avg_rating: float,
+           total_favorites: int,
+           most_cooked_categories: list[{ category, count }],
+           recent_activity: list[...],
+           top_recipes: list[Recipe]
+         }
+       | 401 Unauthorized
+
+
+# INTEGRACJA Z ZEWNĘTRZNYM API
+
+GET    /api/external/recipes
+       query: q?, category?, page?
+       → 200 OK + list[ExternalRecipe]
+
+POST   /api/recipes/import
+       body: { external_id: str, source: str }
+       → 201 Created + Recipe
+       | 400 Bad Request
+       | 401 Unauthorized
