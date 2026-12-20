@@ -40,9 +40,12 @@ POST   /api/recipes
 
 GET    /api/recipes
        query: search?, category?, ingredient?, sort=popular|rating|newest
+       access: public published recipes; authenticated users also see their own;
+               administrators see all recipes
        → 200 OK + list[Recipe]
 
 GET    /api/recipes/{id}
+       access: public published recipes; authors see their own; administrators see all
        → 200 OK + Recipe
        | 404 Not Found
 
@@ -62,15 +65,18 @@ PUT    /api/recipes/{id}
        | 401 Unauthorized
        | 403 Forbidden
        | 404 Not Found
+       note: only the author may edit
 
 DELETE /api/recipes/{id}
        → 204 No Content
        | 401 Unauthorized
        | 403 Forbidden                   
        | 404 Not Found
+       note: the author or an administrator may delete
 
 PATCH  /api/recipes/{id}/publish
-       body: { is_published: bool }
+       body: { is_published: bool } or { status: published|rejected|draft }
+       access: administrator only; authors cannot publish their own recipes
        → 200 OK + Recipe
        | 401 Unauthorized
        | 403 Forbidden
