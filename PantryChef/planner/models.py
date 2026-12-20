@@ -1,12 +1,15 @@
 from django.db import models
 from django.conf import settings
+from django.core.validators import MinValueValidator
 from django.db.models import Q
+from decimal import Decimal
 
 class Pantry(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="pantry_items")
     ingredient = models.ForeignKey("recipes.Ingredient", on_delete=models.PROTECT, related_name="pantry_items")
-    quantity = models.DecimalField(max_digits=8, decimal_places=2)
-    ##równe Ingredient.unit
+    ##>= 0 (CHECK w bazie)
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, validators=[MinValueValidator(Decimal("0"))])
+    ##równe Ingredient.unit (sprawdzane w serializerze)
     unit = models.CharField(max_length=10)  
 
     class Meta:
@@ -19,8 +22,8 @@ class Pantry(models.Model):
 class DailyPlan(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="daily_plans")
     date = models.DateField()
-    ##NULL = brak limitu
-    daily_kcal_limit = models.PositiveIntegerField(null=True, blank=True) 
+    ##NULL = brak limitu, a jeśli jest ustawiony to > 0 (CHECK w bazie)
+    daily_kcal_limit = models.PositiveIntegerField(null=True, blank=True, validators=[MinValueValidator(1)]) 
 
     class Meta:
         constraints = [
@@ -34,7 +37,8 @@ class MealPlanner(models.Model):
     daily_plan = models.ForeignKey(DailyPlan, on_delete=models.CASCADE, related_name="meals")
     recipe = models.ForeignKey("recipes.Recipe", on_delete=models.PROTECT, related_name="planned_meals")
     meal_type = models.ForeignKey("recipes.MealType", on_delete=models.PROTECT, related_name="planned_meals")
-    servings = models.PositiveIntegerField(default=1)
+    ##> 0 (CHECK w bazie)
+    servings = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
 
     class Meta:
         constraints = [
@@ -46,7 +50,8 @@ class MealPlanner(models.Model):
 class ShoppingList(models.Model):
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="shopping_items")
     ingredient = models.ForeignKey("recipes.Ingredient", on_delete=models.PROTECT, related_name="shopping_items")
-    quantity = models.DecimalField(max_digits=8, decimal_places=2)
+    ##> 0 (CHECK w bazie), przy 2 miejscach po przecinku najmniejsza wartość to 0.01
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
     unit = models.CharField(max_length=10)
     is_purchased = models.BooleanField(default=False)
 
@@ -54,4 +59,3 @@ class ShoppingList(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["user", "ingredient"], name="uniq_shopping_user_ingredient"),
             models.CheckConstraint(condition=Q(quantity__gt=0), name="shopping_qty_gt_0")]
-

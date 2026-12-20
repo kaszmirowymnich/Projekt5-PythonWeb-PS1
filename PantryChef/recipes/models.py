@@ -2,6 +2,7 @@ from django.db import models
 from django.conf import settings
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db.models import Q
+from decimal import Decimal
 
 class Status(models.Model):
     status_name = models.CharField(max_length=30, unique=True)
@@ -59,8 +60,9 @@ class Recipe(models.Model):
     name = models.CharField(max_length=150)
     description = models.TextField()
     ##czas w minutach
-    preparation_time = models.PositiveIntegerField()
-    servings_number = models.PositiveIntegerField()
+    ##walidator > 0 bo PositiveIntegerField przepuszcza 0 a oczekiwane >0
+    preparation_time = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    servings_number = models.PositiveIntegerField(validators=[MinValueValidator(1)])
 
     ##tabele pośrednie RECIPE_MEAL_TYPE i RECIPE_TAG Django tworzy automatycznie
     meal_types = models.ManyToManyField(MealType, blank=True, related_name="recipes")
@@ -79,7 +81,8 @@ class Recipe(models.Model):
 
 class RecipeStep(models.Model):
     recipe = models.ForeignKey(Recipe, on_delete=models.CASCADE, related_name="steps")
-    step_number = models.PositiveIntegerField()
+    ##numeracja od 1 (CHECK w bazie >= 1)
+    step_number = models.PositiveIntegerField(validators=[MinValueValidator(1)])
     description = models.TextField()
 
     class Meta:
@@ -92,8 +95,9 @@ class RecipeStep(models.Model):
 class RecipeIngredient(models.Model):
     recipe = models.ForeignKey(Recipe, on_delete=models.CASCADE, related_name="recipe_ingredients")
     ingredient = models.ForeignKey(Ingredient, on_delete=models.PROTECT, related_name="recipe_ingredients")
-    quantity = models.DecimalField(max_digits=8, decimal_places=2)
-    ##z załozenia ma być równe Ingredient.unit
+    ##> 0 (CHECK w bazie) przy 2 miejscach po przecinku najmniejsza wartość to 0.01
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, validators=[MinValueValidator(Decimal("0.01"))])
+    ##z załozenia ma być równe Ingredient.unit (sprawdzane w serializerze)
     unit = models.CharField(max_length=10) 
 
     class Meta:
