@@ -1,5 +1,8 @@
+from decimal import Decimal
+
 from rest_framework.test import APITestCase
 
+from recipes.models import MealType
 from users.models import User
 
 
@@ -14,6 +17,8 @@ class PantryAndMealPlanEndpointTests(APITestCase):
             {
                 "name": "Pomidorowa",
                 "description": "Zupa",
+                "preparation_time": 30,
+                "servings_number": 2,
                 "ingredients": {"pomidor": {"quantity": 3, "unit": "szt"}},
                 "instructions": ["Gotuj"],
                 "category": "obiad",
@@ -34,11 +39,21 @@ class PantryAndMealPlanEndpointTests(APITestCase):
         self.assertEqual(
             self.client.get("/api/pantry").data["ingredients"][0]["name"], "pomidor"
         )
+        invalid_pantry = self.client.put(
+            "/api/pantry",
+            {"ingredients": [{"name": "pomidor", "quantity": 4, "unit": "kg"}]},
+            format="json",
+        )
+        self.assertEqual(invalid_pantry.status_code, 400)
+        self.assertEqual(
+            self.client.get("/api/pantry").data["ingredients"][0]["quantity"],
+            Decimal("1.00"),
+        )
 
         days = {
             "poniedzialek": {
                 "sniadanie": None,
-                "obiad": self.recipe_id,
+                "obiad": {"recipe_id": self.recipe_id, "servings": 4},
                 "kolacja": None,
                 "deser": None,
             },
@@ -86,6 +101,8 @@ class PantryAndMealPlanEndpointTests(APITestCase):
             ]["obiad"],
             self.recipe_id,
         )
+        plan = self.client.get("/api/meal-planner?week=2026-W48").data
+        self.assertEqual(plan["servings"]["poniedzialek"]["obiad"], 4)
         activity = self.client.get("/api/dashboard").data["recent_activity"]
         self.assertEqual(activity[0]["recipe_id"], self.recipe_id)
 
@@ -95,7 +112,7 @@ class PantryAndMealPlanEndpointTests(APITestCase):
         self.assertEqual(len(missing), 1)
         self.assertEqual(missing[0]["name"], "pomidor")
         self.assertEqual(missing[0]["unit"], "szt")
-        self.assertEqual(missing[0]["quantity"], 2.0)
+        self.assertEqual(missing[0]["quantity"], 5.0)
 
     def test_pantry_matching_and_dashboard(self):
         self.client.put(
@@ -111,3 +128,29 @@ class PantryAndMealPlanEndpointTests(APITestCase):
         self.assertEqual(dashboard.status_code, 200)
         self.assertEqual(dashboard.data["my_recipes_count"], 1)
         self.assertEqual(dashboard.data["top_recipes"][0]["id"], self.recipe_id)
+
+    def test_ascii_meal_type_reuses_polish_fixture_name(self):
+        MealType.objects.get_or_create(meal_type_name="śniadanie")
+        days = {
+            day: {meal: None for meal in ("sniadanie", "obiad", "kolacja", "deser")}
+            for day in (
+                "poniedzialek",
+                "wtorek",
+                "sroda",
+                "czwartek",
+                "piatek",
+                "sobota",
+                "niedziela",
+            )
+        }
+        days["poniedzialek"]["sniadanie"] = self.recipe_id
+
+        response = self.client.put(
+            "/api/meal-planner",
+            {"week": "2026-W48", "days": days},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual(MealType.objects.filter(meal_type_name="śniadanie").count(), 1)
+        self.assertEqual(MealType.objects.filter(meal_type_name="sniadanie").count(), 0)

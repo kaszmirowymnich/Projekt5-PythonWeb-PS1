@@ -10,6 +10,7 @@ from .validation import (
     validate_unique_in_list,
     validate_unit_matches_ingredient,
 )
+from .normalization import api_meal_type_name, canonical_meal_type
 
 
 class IngredientSerializer(serializers.ModelSerializer):
@@ -58,6 +59,8 @@ class RecipeSerializer(serializers.ModelSerializer):
     instructions = serializers.ListField(
         child=serializers.CharField(allow_blank=False), write_only=True
     )
+    preparation_time = serializers.IntegerField(min_value=1)
+    servings_number = serializers.IntegerField(min_value=1)
     is_published = serializers.BooleanField(required=False, default=False)
     ingredients_data = serializers.SerializerMethodField()
     instructions_data = serializers.SerializerMethodField()
@@ -69,6 +72,8 @@ class RecipeSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
+            "preparation_time",
+            "servings_number",
             "ingredients",
             "ingredients_data",
             "instructions",
@@ -85,8 +90,8 @@ class RecipeSerializer(serializers.ModelSerializer):
         ]
 
     def validate_category(self, value):
-        normalized = value.strip().lower()
-        if normalized not in {"sniadanie", "obiad", "deser", "kolacja"}:
+        normalized = canonical_meal_type(value)
+        if normalized not in {"śniadanie", "obiad", "deser", "kolacja"}:
             raise serializers.ValidationError("Nieprawidłowa kategoria przepisu.")
         return normalized
 
@@ -116,12 +121,13 @@ class RecipeSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError(
                     f"Ilość składnika {name} musi być dodatnia."
                 )
-            ingredient = Ingredient.objects.filter(
-                ingredient_name=name.strip()
-            ).first()
+            ingredient = Ingredient.objects.filter(ingredient_name=name.strip()).first()
             if ingredient:
                 validate_unit_matches_ingredient(
-                    {"ingredient": ingredient, "unit": details.get("unit", ingredient.unit)}
+                    {
+                        "ingredient": ingredient,
+                        "unit": details.get("unit", ingredient.unit),
+                    }
                 )
         return value
 
@@ -155,7 +161,7 @@ class RecipeSerializer(serializers.ModelSerializer):
     @extend_schema_field(serializers.CharField(allow_null=True))
     def get_category_data(self, obj):
         category = obj.meal_types.first()
-        return category.meal_type_name if category else None
+        return api_meal_type_name(category.meal_type_name) if category else None
 
     def to_representation(self, instance):
         result = super().to_representation(instance)
@@ -176,8 +182,6 @@ class RecipeSerializer(serializers.ModelSerializer):
             status=Status.objects.get_or_create(
                 status_name="published" if is_published else "draft"
             )[0],
-            preparation_time=1,
-            servings_number=1,
             **validated_data,
         )
         self._set_relations(recipe, ingredients, instructions, category)
@@ -185,41 +189,52 @@ class RecipeSerializer(serializers.ModelSerializer):
 
     @transaction.atomic
     def update(self, instance, validated_data):
-        ingredients = validated_data.pop("ingredients")
-        instructions = validated_data.pop("instructions")
-        category = validated_data.pop("category")
-        is_published = validated_data.pop("is_published", False)
+        ingredients = validated_data.pop("ingredients", None)
+        instructions = validated_data.pop("instructions", None)
+        category = validated_data.pop("category", None)
+        is_published = validated_data.pop("is_published", None)
         for field, value in validated_data.items():
             setattr(instance, field, value)
-        instance.status, _ = Status.objects.get_or_create(
-            status_name="published" if is_published else "draft"
-        )
+        if is_published is not None:
+            instance.status, _ = Status.objects.get_or_create(
+                status_name="published" if is_published else "draft"
+            )
         instance.save()
-        self._set_relations(instance, ingredients, instructions, category)
+        self._set_relations(
+            instance,
+            ingredients=ingredients,
+            instructions=instructions,
+            category=category,
+        )
         return instance
 
     @staticmethod
-    def _set_relations(recipe, ingredients, instructions, category):
-        recipe.recipe_ingredients.all().delete()
-        for name, details in ingredients.items():
-            ingredient, _ = Ingredient.objects.get_or_create(
-                ingredient_name=name.strip(),
-                defaults={"unit": details.get("unit", "szt")},
+    def _set_relations(recipe, ingredients=None, instructions=None, category=None):
+        if ingredients is not None:
+            recipe.recipe_ingredients.all().delete()
+            for name, details in ingredients.items():
+                ingredient, _ = Ingredient.objects.get_or_create(
+                    ingredient_name=name.strip(),
+                    defaults={"unit": details.get("unit", "szt")},
+                )
+                unit = details.get("unit", ingredient.unit)
+                RecipeIngredient.objects.create(
+                    recipe=recipe,
+                    ingredient=ingredient,
+                    quantity=details["quantity"],
+                    unit=unit,
+                )
+        if instructions is not None:
+            recipe.steps.all().delete()
+            RecipeStep.objects.bulk_create(
+                [
+                    RecipeStep(
+                        recipe=recipe, step_number=index, description=instruction
+                    )
+                    for index, instruction in enumerate(instructions, start=1)
+                ]
             )
-            unit = details.get("unit", ingredient.unit)
-            RecipeIngredient.objects.create(
-                recipe=recipe,
-                ingredient=ingredient,
-                quantity=details["quantity"],
-                unit=unit,
+        if category is not None:
+            recipe.meal_types.set(
+                [MealType.objects.get_or_create(meal_type_name=category)[0]]
             )
-        recipe.steps.all().delete()
-        RecipeStep.objects.bulk_create(
-            [
-                RecipeStep(recipe=recipe, step_number=index, description=instruction)
-                for index, instruction in enumerate(instructions, start=1)
-            ]
-        )
-        recipe.meal_types.set(
-            [MealType.objects.get_or_create(meal_type_name=category)[0]]
-        )

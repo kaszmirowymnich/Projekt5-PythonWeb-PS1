@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
 
 from .models import Favourite, Rating, Recipe, Status
+from .normalization import canonical_meal_type
 from .serializers import RecipeSerializer
 from .validation import validate_status_change
 
@@ -46,7 +47,9 @@ class RecipeListCreateView(generics.ListCreateAPIView):
                 Q(name__icontains=search) | Q(description__icontains=search)
             )
         if category:
-            queryset = queryset.filter(meal_types__meal_type_name__iexact=category)
+            queryset = queryset.filter(
+                meal_types__meal_type_name__iexact=canonical_meal_type(category)
+            )
         if ingredient:
             queryset = queryset.filter(
                 recipe_ingredients__ingredient__ingredient_name__icontains=ingredient
@@ -127,10 +130,13 @@ class PublishRecipeView(APIView):
     @extend_schema(request=InputSerializer, responses=RecipeSerializer)
     def patch(self, request, pk):
         recipe = get_object_or_404(Recipe, pk=pk)
-        if recipe.owner_id != request.user.id:
+        is_admin = request.user.role.role_name == "admin"
+        if recipe.owner_id != request.user.id and not is_admin:
             from rest_framework.exceptions import PermissionDenied
 
-            raise PermissionDenied("Tylko autor może zmienić status przepisu.")
+            raise PermissionDenied(
+                "Status przepisu może zmienić autor lub administrator."
+            )
         input_serializer = self.InputSerializer(data=request.data)
         input_serializer.is_valid(raise_exception=True)
         if input_serializer.validated_data["is_published"]:
@@ -144,7 +150,10 @@ class PublishRecipeView(APIView):
 
 
 class RecipeRatingView(APIView):
-    permission_classes = [permissions.IsAuthenticated]
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [permissions.AllowAny()]
+        return [permissions.IsAuthenticated()]
 
     class InputSerializer(serializers.Serializer):
         rating = serializers.IntegerField(min_value=1, max_value=5)
@@ -232,7 +241,9 @@ class TopRecipesView(generics.ListAPIView):
         )
         category = self.request.query_params.get("category")
         if category:
-            queryset = queryset.filter(meal_types__meal_type_name__iexact=category)
+            queryset = queryset.filter(
+                meal_types__meal_type_name__iexact=canonical_meal_type(category)
+            )
         if sort_by == "rating":
             queryset = queryset.annotate(score=Avg("ratings__value")).order_by(
                 "-score", "-id"

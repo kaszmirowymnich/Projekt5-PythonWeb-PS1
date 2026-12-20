@@ -2,7 +2,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Avg, Count, Sum
+from django.db.models import Avg, Count, DecimalField, ExpressionWrapper, F, Sum
 from django.shortcuts import get_object_or_404
 from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import NotFound
@@ -18,7 +18,9 @@ from recipes.models import (
     Recipe,
     RecipeIngredient,
 )
+from recipes.normalization import api_meal_type_name, canonical_meal_type
 from recipes.serializers import RecipeSerializer
+from recipes.validation import validate_unit_matches_ingredient, validate_unique_in_list
 
 from .models import DailyPlan, MealPlanner, Pantry
 
@@ -48,6 +50,21 @@ class PantryIngredientSerializer(serializers.Serializer):
 
 class PantryInputSerializer(serializers.Serializer):
     ingredients = PantryIngredientSerializer(many=True)
+
+    def validate_ingredients(self, ingredients):
+        normalized_names = [item["name"].strip().casefold() for item in ingredients]
+        validate_unique_in_list(
+            [{"name": name} for name in normalized_names], "name", "ingredients"
+        )
+        for item in ingredients:
+            ingredient = Ingredient.objects.filter(
+                ingredient_name__iexact=item["name"].strip()
+            ).first()
+            if ingredient:
+                validate_unit_matches_ingredient(
+                    {"ingredient": ingredient, "unit": item["unit"]}
+                )
+        return ingredients
 
 
 class PantryResponseSerializer(serializers.Serializer):
@@ -115,7 +132,24 @@ class MealPlanInputSerializer(serializers.Serializer):
                 raise serializers.ValidationError(
                     f"Nieznany typ posiłku: {sorted(unknown_meals)[0]}."
                 )
-            for meal, recipe_id in days[day].items():
+            for meal, slot in days[day].items():
+                if isinstance(slot, dict):
+                    if set(slot) - {"recipe_id", "servings"} or "recipe_id" not in slot:
+                        raise serializers.ValidationError(
+                            f"{day}.{meal} musi zawierać recipe_id i opcjonalnie servings."
+                        )
+                    recipe_id = slot["recipe_id"]
+                    servings = slot.get("servings", 1)
+                    if (
+                        isinstance(servings, bool)
+                        or not isinstance(servings, int)
+                        or servings < 1
+                    ):
+                        raise serializers.ValidationError(
+                            f"{day}.{meal}.servings musi być dodatnią liczbą całkowitą."
+                        )
+                else:
+                    recipe_id = slot
                 if recipe_id is not None and (
                     isinstance(recipe_id, bool) or not isinstance(recipe_id, int)
                 ):
@@ -127,6 +161,7 @@ class MealPlanInputSerializer(serializers.Serializer):
 
 class MealPlanPatchSerializer(serializers.Serializer):
     recipe_id = serializers.IntegerField(allow_null=True, required=True)
+    servings = serializers.IntegerField(min_value=1, required=False, default=1)
 
 
 class MealPlanResponseSerializer(serializers.Serializer):
@@ -134,6 +169,9 @@ class MealPlanResponseSerializer(serializers.Serializer):
     daily_kcal_limit = serializers.IntegerField(allow_null=True)
     days = serializers.DictField(
         child=serializers.DictField(child=serializers.IntegerField(allow_null=True))
+    )
+    servings = serializers.DictField(
+        child=serializers.DictField(child=serializers.IntegerField(min_value=1))
     )
 
 
@@ -183,16 +221,20 @@ def serialize_week(user, week):
     ).prefetch_related("meals__meal_type")
     plan_by_date = {plan.date: plan for plan in plans}
     days = {}
+    servings_by_day = {}
     for index, day_name in enumerate(DAYS):
         day_date = monday + timedelta(days=index)
         daily_plan = plan_by_date.get(day_date)
         meals = {meal: None for meal in MEALS}
+        servings = {meal: 1 for meal in MEALS}
         if daily_plan:
             for planned in daily_plan.meals.select_related("meal_type"):
-                meal_name = planned.meal_type.meal_type_name.lower()
+                meal_name = api_meal_type_name(planned.meal_type.meal_type_name)
                 if meal_name in meals:
                     meals[meal_name] = planned.recipe_id
+                    servings[meal_name] = planned.servings
         days[day_name] = meals
+        servings_by_day[day_name] = servings
     return {
         "week": week,
         "daily_kcal_limit": next(
@@ -204,6 +246,7 @@ def serialize_week(user, week):
             None,
         ),
         "days": days,
+        "servings": servings_by_day,
     }
 
 
@@ -245,15 +288,24 @@ class MealPlanView(APIView):
                 date=dates[index],
                 defaults={"daily_kcal_limit": daily_limit},
             )
-            for meal, recipe_id in data["days"][day_name].items():
+            for meal, slot_value in data["days"][day_name].items():
+                if isinstance(slot_value, dict):
+                    recipe_id = slot_value["recipe_id"]
+                    servings = slot_value.get("servings", 1)
+                else:
+                    recipe_id = slot_value
+                    servings = 1
                 if recipe_id is None:
                     continue
                 recipe = get_visible_recipe(request.user, recipe_id)
-                meal_type, _ = MealType.objects.get_or_create(meal_type_name=meal)
+                meal_type, _ = MealType.objects.get_or_create(
+                    meal_type_name=canonical_meal_type(meal)
+                )
                 MealPlanner.objects.create(
                     daily_plan=daily_plan,
                     recipe=recipe,
                     meal_type=meal_type,
+                    servings=servings,
                 )
         return Response(serialize_week(request.user, data["week"]))
 
@@ -275,13 +327,18 @@ class MealPlanSlotView(APIView):
         daily_plan, _ = DailyPlan.objects.get_or_create(
             user=request.user, date=target_date
         )
-        slot, _ = MealType.objects.get_or_create(meal_type_name=meal_type)
+        slot, _ = MealType.objects.get_or_create(
+            meal_type_name=canonical_meal_type(meal_type)
+        )
         MealPlanner.objects.filter(daily_plan=daily_plan, meal_type=slot).delete()
         recipe_id = input_serializer.validated_data["recipe_id"]
         if recipe_id is not None:
             recipe = get_visible_recipe(request.user, recipe_id)
             MealPlanner.objects.create(
-                daily_plan=daily_plan, meal_type=slot, recipe=recipe
+                daily_plan=daily_plan,
+                meal_type=slot,
+                recipe=recipe,
+                servings=input_serializer.validated_data["servings"],
             )
         return Response(serialize_week(request.user, week))
 
@@ -305,7 +362,17 @@ class ShoppingListView(APIView):
                 ),
             )
             .values("ingredient_id", "ingredient__ingredient_name", "unit")
-            .annotate(quantity=Sum("quantity"))
+            .annotate(
+                quantity=Sum(
+                    ExpressionWrapper(
+                        F("quantity")
+                        * F("recipe__planned_meals__servings")
+                        / F("recipe__servings_number"),
+                        output_field=DecimalField(max_digits=16, decimal_places=4),
+                    ),
+                    output_field=DecimalField(max_digits=16, decimal_places=4),
+                )
+            )
         )
         pantry = {
             (row.ingredient_id, row.unit): row.quantity

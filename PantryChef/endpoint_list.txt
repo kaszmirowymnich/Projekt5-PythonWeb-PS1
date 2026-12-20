@@ -27,6 +27,8 @@ POST   /api/recipes
        body: {
          name: str,
          description: str,
+         preparation_time: int,
+         servings_number: int,
          ingredients: dict[str, Ingredient],
          instructions: list[str],
          category: str
@@ -48,6 +50,8 @@ PUT    /api/recipes/{id}
        body: {
          name: str,
          description: str,
+         preparation_time: int,
+         servings_number: int,
          ingredients: dict[str, Ingredient],
          instructions: list[str],
          category: str,
@@ -137,7 +141,7 @@ PUT    /api/meal-planner
          week: str,                       
          daily_kcal_limit: int | null,
          days: {
-           "poniedzialek": { sniadanie: recipe_id?, obiad: ?, kolacja: ?, deser: ? },
+           "poniedzialek": { sniadanie: recipe_id | { recipe_id, servings } | null, obiad: ?, kolacja: ?, deser: ? },
            "wtorek":       { ... },
            "sroda":        { ... },
            "czwartek":     { ... },
@@ -146,12 +150,12 @@ PUT    /api/meal-planner
            "niedziela":    { ... }
          }
        }
-       → 200 OK + MealPlan
+       → 200 OK + MealPlan (days zawiera recipe_id, servings opisane osobno)
        | 400 Bad Request
        | 401 Unauthorized
 
 PATCH  /api/meal-planner/{day}/{meal_type}
-       body: { recipe_id: int | null }
+       body: { recipe_id: int | null, servings?: int = 1 }
        → 200 OK
        | 400 Bad Request
        | 401 Unauthorized
